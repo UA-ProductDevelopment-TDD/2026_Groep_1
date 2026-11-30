@@ -693,15 +693,20 @@ void groveVisionSetup() {
   // End the TASK_imu task when activating Grove Vision AI V2
 #ifdef GYRO_PIN
   if (TASK_imu != NULL) {
+      // Signal the IMU task to leave its `while (*running)` loop and self-delete.
+      // Without this, updateGyroQ stays true, the task never reaches eDeleted,
+      // and the wait loop below hangs forever (freezes the whole firmware).
+      updateGyroQ = false;
+      unsigned long imuStopStart = millis();
       while (eTaskGetState(TASK_imu) != eDeleted) {
           PTHL("task state:", eTaskGetState(TASK_imu));
-          if(eTaskGetState(TASK_imu)== eReady){
-              TASK_imu = NULL;
+          if (millis() - imuStopStart > 2000) {  // safety timeout: never block setup forever
+              PTLF("IMU task did not terminate in time; continuing camera setup.");
               break;
           }
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+          vTaskDelay(100 / portTICK_PERIOD_MS);
       }
-    // PTHL("Initial task state:", eTaskGetState(TASK_imu));
+      TASK_imu = NULL;
     // Ensure release all locks that may block IMU task
   }
 #endif
