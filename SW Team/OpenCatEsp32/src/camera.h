@@ -44,12 +44,13 @@ extern bool cameraLockI2c;
 extern bool gestureLockI2c;
 extern bool eepromLockI2c;
 
-#if defined BiBoard_V1_0 && defined GROVE_VISION_AI_V2
-#define USE_WIRE1  // Put the Grove Vision AI V2 on a SECOND I2C bus (Wire1) on the G1 Grove socket
-                   // (pins UART_TX2 = 10 / UART_RX2 = 9), independent of the main Wire bus that
-                   // carries the IMU (MPU6050) and EEPROM. A stall on the camera's bus can then no
-                   // longer freeze the IMU/EEPROM and lock up the robot.
-#endif
+// Optional: put the Grove Vision AI V2 on a SECOND I2C bus (Wire1) on the G1 (UART) Grove socket
+// (pins UART_TX2 = 10 / UART_RX2 = 9), independent of the main Wire bus (IMU + EEPROM).
+// NOTE: the G1/UART socket has NO I2C pull-up resistors, so this only works if you solder
+// external pull-ups (~4.7k from SDA and SCL to 3V3) onto those lines. Without them SDA stays low
+// and the camera never answers. By default the camera stays on the MAIN I2C bus (the Grove I2C
+// socket / Wire), which already has pull-ups and is where the camera works out of the box.
+// #define USE_WIRE1
 
 #ifdef USE_WIRE1
 #define CAMERA_WIRE Wire1
@@ -763,10 +764,15 @@ void groveVisionSetup() {
 #endif
   bool aiInitSuccess = false;
 
+  // If the camera's bus is stuck (a device holding SDA low from a previous stall), free it first.
 #ifdef USE_WIRE1
-  // If the camera's dedicated bus is stuck (SDA held low from a previous stall), free it first.
   CAMERA_WIRE.end();
-  if (i2cBusRecover(UART_TX2, UART_RX2))  // SDA = UART_TX2 (10), SCL = UART_RX2 (9)
+  if (i2cBusRecover(UART_TX2, UART_RX2))  // dedicated bus: SDA = UART_TX2 (10), SCL = UART_RX2 (9)
+    Serial.println("Camera I2C bus is free.");
+  else
+    Serial.println("Camera I2C bus still stuck after recovery - check wiring/power.");
+#else
+  if (i2cBusRecover(SDA, SCL))  // main I2C bus (GPIO21/22, shared with IMU + EEPROM)
     Serial.println("Camera I2C bus is free.");
   else
     Serial.println("Camera I2C bus still stuck after recovery - check wiring/power.");
