@@ -869,6 +869,21 @@ void reactToGesture(int gesture, int score) {
   tQueue->addTask('k', "balance", 400);    // daarna terug recht staan
 }
 
+// Run-time recovery: if the camera stops answering (e.g. a power glitch wedged the I2C bus),
+// free the bus and re-initialise the module instead of going silent for the rest of the session.
+void groveVisionRecover() {
+  PTLF("Camera unresponsive - recovering I2C bus and re-initialising...");
+#ifdef USE_WIRE1
+  CAMERA_WIRE.end();
+  i2cBusRecover(UART_TX2, UART_RX2);
+  AI.begin(&CAMERA_WIRE, -1, I2C_ADDRESS, 2, 100000, UART_TX2, UART_RX2);
+#else
+  i2cBusRecover(SDA, SCL);
+  AI.begin(&CAMERA_WIRE);
+#endif
+  AI.setSensor(true, OPT_DETAIL_240 + (!strcmp(MODEL, "Bittle X+Arm") ? OPT_ANGLE_0 : OPT_ANGLE_90));
+}
+
 void read_GroveVision() {
   // PTHL("cameraSetupSuccessful = ", cameraSetupSuccessful);
   // PTHL("AI.invoke() = ", AI.invoke());
@@ -878,6 +893,20 @@ void read_GroveVision() {
 #ifdef I2C_DEBUG
   i2cLogInvoke(invokeResult);
 #endif
+
+  // If invoke keeps failing, the camera bus is likely stuck (brownout glitch, etc.) - recover it.
+  // A legitimate "no gesture seen" still returns success (0) with empty boxes, so this only counts
+  // real communication failures.
+  static uint8_t invokeFailStreak = 0;
+  if (invokeResult) {
+    if (++invokeFailStreak >= 3) {
+      invokeFailStreak = 0;
+      groveVisionRecover();
+    }
+    return;
+  }
+  invokeFailStreak = 0;
+
   if (!invokeResult) {
     if (AI.boxes().size() >= 1) {
       updateCoordinateLock = true;
