@@ -51,13 +51,21 @@ SSCMA::SSCMA()
 SSCMA::~SSCMA() {}
 
 bool SSCMA::begin(TwoWire *wire, int32_t rst, uint16_t address, uint32_t wait_delay,
-                  uint32_t clock)
+                  uint32_t clock, int8_t sda, int8_t scl)
 {
     _rst = rst;
     _wire = wire;
     _serial = NULL;
     _address = address;
+#if defined(ARDUINO_ARCH_ESP32)
+    if (sda >= 0 || scl >= 0)
+        _wire->begin(sda, scl, clock);  // route this I2C bus (e.g. Wire1) to the given GPIOs
+    else
+        _wire->begin();
+#else
+    (void)sda; (void)scl;
     _wire->begin();
+#endif
     _wire->setClock(clock);
     _wait_delay = wait_delay;
 

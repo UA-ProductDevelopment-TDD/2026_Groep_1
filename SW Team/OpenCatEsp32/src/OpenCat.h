@@ -516,8 +516,10 @@ String moduleNames[] = {"Grove_Serial", "Voice",      "Double_Touch", "Double_Li
 bool moduleActivatedQ[] = {0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0};
 #else
 #ifdef BiBoard_V1_0 
-// default enable Grove_Serial + Voice + BackTouch (BiBoard_V1_0: Serial2 / Serial1 / pin 38 — no UART conflict)
-bool moduleActivatedQ[] = {1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+// Grove_Serial is DISABLED here: the Grove Vision AI V2 uses the Grove UART socket's pins (9/10)
+// as a dedicated I2C bus (Wire1, see USE_WIRE1 in camera.h). Leaving Grove_Serial on would start
+// Serial2 on those same pins and block the camera's I2C. Voice (Serial1) + BackTouch (pin 38) stay on.
+bool moduleActivatedQ[] = {0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0};
 #else 
 // for BiBoard V0.1/V0.2
 // Both Voice and Grove_Serial utilize Serial2; therefore, they cannot be enabled simultaneously by default.

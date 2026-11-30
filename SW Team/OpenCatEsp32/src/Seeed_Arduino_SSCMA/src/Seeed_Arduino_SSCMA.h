@@ -271,7 +271,8 @@ public:
     ~SSCMA();
 
     bool begin(TwoWire *wire = &Wire, int32_t rst = -1, uint16_t address = I2C_ADDRESS,
-               uint32_t wait_delay = 2, uint32_t clock = SSCMA_IIC_CLOCK);
+               uint32_t wait_delay = 2, uint32_t clock = SSCMA_IIC_CLOCK,
+               int8_t sda = -1, int8_t scl = -1);
     bool begin(HardwareSerial *serial, int32_t rst = -1, uint32_t baud = SSCMA_UART_BAUD,
                uint32_t wait_delay = 2);
     bool begin(SPIClass *spi, int32_t cs = -1, int32_t sync = -1, int32_t rst = -1,

@@ -44,16 +44,18 @@ extern bool cameraLockI2c;
 extern bool gestureLockI2c;
 extern bool eepromLockI2c;
 
-// #ifdef BiBoard_V1_0
-// #define USE_WIRE1  // use the Grove UART as the Wire1, which is independent of Wire used by the main devices, such as
-                   // the gyroscope and EEPROM.
-// #endif
+#if defined BiBoard_V1_0 && defined GROVE_VISION_AI_V2
+#define USE_WIRE1  // Put the Grove Vision AI V2 on a SECOND I2C bus (Wire1) on the G1 Grove socket
+                   // (pins UART_TX2 = 10 / UART_RX2 = 9), independent of the main Wire bus that
+                   // carries the IMU (MPU6050) and EEPROM. A stall on the camera's bus can then no
+                   // longer freeze the IMU/EEPROM and lock up the robot.
+#endif
 
-// #ifdef USE_WIRE1
-// #define CAMERA_WIRE Wire1
-// #else
+#ifdef USE_WIRE1
+#define CAMERA_WIRE Wire1
+#else
 #define CAMERA_WIRE Wire
-// #endif
+#endif
 
 #ifdef MU_CAMERA
 // You need to install https://github.com/mu-opensource/MuVisionSensor3 as a zip library in Arduino IDE.
@@ -163,6 +165,10 @@ void read_GroveVision();
 
 int8_t *initPars;
 bool cameraSetup() {
+#if defined GROVE_VISION_AI_V2 && defined USE_WIRE1
+  GroveVisionQ = true;  // The camera is on its own bus (Wire1); the boot I2C scan runs on the main
+                        // Wire bus, so it can't detect the camera there.
+#endif
   if (!MuQ && !GroveVisionQ && !Sentry2Q) {
     return false;
   }
@@ -686,6 +692,37 @@ enum OptResolution : uint8_t {
   OPT_DETAIL_480,  // 480*480 Auto
   OPT_DETAIL_640,  // 640*480 Auto
 };
+// Free a stuck I2C bus: if a slave is holding SDA low (left mid-byte after a reset/glitch), pulse
+// SCL up to 9 times so it can finish its byte, then issue a STOP. The pins are bit-banged, so call
+// this while the Wire peripheral is NOT driving them (i.e. after CAMERA_WIRE.end()). The Wire bus
+// is re-begun afterwards by AI.begin(). Returns true if SDA ends up released (bus free).
+bool i2cBusRecover(uint8_t sdaPin, uint8_t sclPin) {
+  pinMode(sdaPin, INPUT_PULLUP);
+  pinMode(sclPin, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(sdaPin) == HIGH)
+    return true;  // bus already idle, nothing to do
+
+  for (uint8_t i = 0; i < 9 && digitalRead(sdaPin) == LOW; i++) {
+    pinMode(sclPin, OUTPUT);
+    digitalWrite(sclPin, LOW);      // SCL low
+    delayMicroseconds(5);
+    pinMode(sclPin, INPUT_PULLUP);  // release SCL -> pulled high
+    delayMicroseconds(5);
+  }
+
+  // STOP condition: SDA goes high while SCL is high.
+  pinMode(sdaPin, OUTPUT);
+  digitalWrite(sdaPin, LOW);
+  delayMicroseconds(5);
+  pinMode(sclPin, INPUT_PULLUP);    // SCL high
+  delayMicroseconds(5);
+  pinMode(sdaPin, INPUT_PULLUP);    // release SDA -> rises = STOP
+  delayMicroseconds(5);
+
+  return digitalRead(sdaPin) == HIGH;
+}
+
 void groveVisionSetup() {
   PTLF("Setup Grove Vision AI Module");
   // CAMERA_WIRE.begin(10, 9, 400000);
@@ -725,9 +762,24 @@ void groveVisionSetup() {
   Serial.printf("[I2C] probe AI Vision at 0x62: code %d, %s\n", probe, i2cErrorName(probe));
 #endif
   bool aiInitSuccess = false;
-  
+
+#ifdef USE_WIRE1
+  // If the camera's dedicated bus is stuck (SDA held low from a previous stall), free it first.
+  CAMERA_WIRE.end();
+  if (i2cBusRecover(UART_TX2, UART_RX2))  // SDA = UART_TX2 (10), SCL = UART_RX2 (9)
+    Serial.println("Camera I2C bus is free.");
+  else
+    Serial.println("Camera I2C bus still stuck after recovery - check wiring/power.");
+#endif
+
   // Method 1: Try standard initialization
+#ifdef USE_WIRE1
+  // Dedicated second I2C bus: pass the G1 socket pins so the library routes Wire1 to them
+  // instead of calling Wire1.begin() with invalid default pins.
+  if (AI.begin(&CAMERA_WIRE, -1, I2C_ADDRESS, 2, 100000, UART_TX2, UART_RX2)) {
+#else
   if (AI.begin(&CAMERA_WIRE)) {
+#endif
     aiInitSuccess = true;
     Serial.println("Standard AI.begin() succeeded!");
   } else {
