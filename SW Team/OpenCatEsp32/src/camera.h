@@ -44,16 +44,19 @@ extern bool cameraLockI2c;
 extern bool gestureLockI2c;
 extern bool eepromLockI2c;
 
-// #ifdef BiBoard_V1_0
-// #define USE_WIRE1  // use the Grove UART as the Wire1, which is independent of Wire used by the main devices, such as
-                   // the gyroscope and EEPROM.
-// #endif
+// Optional: put the Grove Vision AI V2 on a SECOND I2C bus (Wire1) on the G1 (UART) Grove socket
+// (pins UART_TX2 = 10 / UART_RX2 = 9), independent of the main Wire bus (IMU + EEPROM).
+// NOTE: the G1/UART socket has NO I2C pull-up resistors, so this only works if you solder
+// external pull-ups (~4.7k from SDA and SCL to 3V3) onto those lines. Without them SDA stays low
+// and the camera never answers. By default the camera stays on the MAIN I2C bus (the Grove I2C
+// socket / Wire), which already has pull-ups and is where the camera works out of the box.
+// #define USE_WIRE1
 
-// #ifdef USE_WIRE1
-// #define CAMERA_WIRE Wire1
-// #else
+#ifdef USE_WIRE1
+#define CAMERA_WIRE Wire1
+#else
 #define CAMERA_WIRE Wire
-// #endif
+#endif
 
 #ifdef MU_CAMERA
 // You need to install https://github.com/mu-opensource/MuVisionSensor3 as a zip library in Arduino IDE.
@@ -163,6 +166,10 @@ void read_GroveVision();
 
 int8_t *initPars;
 bool cameraSetup() {
+#if defined GROVE_VISION_AI_V2 && defined USE_WIRE1
+  GroveVisionQ = true;  // The camera is on its own bus (Wire1); the boot I2C scan runs on the main
+                        // Wire bus, so it can't detect the camera there.
+#endif
   if (!MuQ && !GroveVisionQ && !Sentry2Q) {
     return false;
   }
@@ -686,6 +693,37 @@ enum OptResolution : uint8_t {
   OPT_DETAIL_480,  // 480*480 Auto
   OPT_DETAIL_640,  // 640*480 Auto
 };
+// Free a stuck I2C bus: if a slave is holding SDA low (left mid-byte after a reset/glitch), pulse
+// SCL up to 9 times so it can finish its byte, then issue a STOP. The pins are bit-banged, so call
+// this while the Wire peripheral is NOT driving them (i.e. after CAMERA_WIRE.end()). The Wire bus
+// is re-begun afterwards by AI.begin(). Returns true if SDA ends up released (bus free).
+bool i2cBusRecover(uint8_t sdaPin, uint8_t sclPin) {
+  pinMode(sdaPin, INPUT_PULLUP);
+  pinMode(sclPin, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(sdaPin) == HIGH)
+    return true;  // bus already idle, nothing to do
+
+  for (uint8_t i = 0; i < 9 && digitalRead(sdaPin) == LOW; i++) {
+    pinMode(sclPin, OUTPUT);
+    digitalWrite(sclPin, LOW);      // SCL low
+    delayMicroseconds(5);
+    pinMode(sclPin, INPUT_PULLUP);  // release SCL -> pulled high
+    delayMicroseconds(5);
+  }
+
+  // STOP condition: SDA goes high while SCL is high.
+  pinMode(sdaPin, OUTPUT);
+  digitalWrite(sdaPin, LOW);
+  delayMicroseconds(5);
+  pinMode(sclPin, INPUT_PULLUP);    // SCL high
+  delayMicroseconds(5);
+  pinMode(sdaPin, INPUT_PULLUP);    // release SDA -> rises = STOP
+  delayMicroseconds(5);
+
+  return digitalRead(sdaPin) == HIGH;
+}
+
 void groveVisionSetup() {
   PTLF("Setup Grove Vision AI Module");
   // CAMERA_WIRE.begin(10, 9, 400000);
@@ -693,15 +731,20 @@ void groveVisionSetup() {
   // End the TASK_imu task when activating Grove Vision AI V2
 #ifdef GYRO_PIN
   if (TASK_imu != NULL) {
+      // Signal the IMU task to leave its `while (*running)` loop and self-delete.
+      // Without this, updateGyroQ stays true, the task never reaches eDeleted,
+      // and the wait loop below hangs forever (freezes the whole firmware).
+      updateGyroQ = false;
+      unsigned long imuStopStart = millis();
       while (eTaskGetState(TASK_imu) != eDeleted) {
           PTHL("task state:", eTaskGetState(TASK_imu));
-          if(eTaskGetState(TASK_imu)== eReady){
-              TASK_imu = NULL;
+          if (millis() - imuStopStart > 2000) {  // safety timeout: never block setup forever
+              PTLF("IMU task did not terminate in time; continuing camera setup.");
               break;
           }
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+          vTaskDelay(100 / portTICK_PERIOD_MS);
       }
-    // PTHL("Initial task state:", eTaskGetState(TASK_imu));
+      TASK_imu = NULL;
     // Ensure release all locks that may block IMU task
   }
 #endif
@@ -720,9 +763,29 @@ void groveVisionSetup() {
   Serial.printf("[I2C] probe AI Vision at 0x62: code %d, %s\n", probe, i2cErrorName(probe));
 #endif
   bool aiInitSuccess = false;
-  
+
+  // If the camera's bus is stuck (a device holding SDA low from a previous stall), free it first.
+#ifdef USE_WIRE1
+  CAMERA_WIRE.end();
+  if (i2cBusRecover(UART_TX2, UART_RX2))  // dedicated bus: SDA = UART_TX2 (10), SCL = UART_RX2 (9)
+    Serial.println("Camera I2C bus is free.");
+  else
+    Serial.println("Camera I2C bus still stuck after recovery - check wiring/power.");
+#else
+  if (i2cBusRecover(SDA, SCL))  // main I2C bus (GPIO21/22, shared with IMU + EEPROM)
+    Serial.println("Camera I2C bus is free.");
+  else
+    Serial.println("Camera I2C bus still stuck after recovery - check wiring/power.");
+#endif
+
   // Method 1: Try standard initialization
+#ifdef USE_WIRE1
+  // Dedicated second I2C bus: pass the G1 socket pins so the library routes Wire1 to them
+  // instead of calling Wire1.begin() with invalid default pins.
+  if (AI.begin(&CAMERA_WIRE, -1, I2C_ADDRESS, 2, 100000, UART_TX2, UART_RX2)) {
+#else
   if (AI.begin(&CAMERA_WIRE)) {
+#endif
     aiInitSuccess = true;
     Serial.println("Standard AI.begin() succeeded!");
   } else {
@@ -806,6 +869,21 @@ void reactToGesture(int gesture, int score) {
   tQueue->addTask('k', "balance", 400);    // daarna terug recht staan
 }
 
+// Run-time recovery: if the camera stops answering (e.g. a power glitch wedged the I2C bus),
+// free the bus and re-initialise the module instead of going silent for the rest of the session.
+void groveVisionRecover() {
+  PTLF("Camera unresponsive - recovering I2C bus and re-initialising...");
+#ifdef USE_WIRE1
+  CAMERA_WIRE.end();
+  i2cBusRecover(UART_TX2, UART_RX2);
+  AI.begin(&CAMERA_WIRE, -1, I2C_ADDRESS, 2, 100000, UART_TX2, UART_RX2);
+#else
+  i2cBusRecover(SDA, SCL);
+  AI.begin(&CAMERA_WIRE);
+#endif
+  AI.setSensor(true, OPT_DETAIL_240 + (!strcmp(MODEL, "Bittle X+Arm") ? OPT_ANGLE_0 : OPT_ANGLE_90));
+}
+
 void read_GroveVision() {
   // PTHL("cameraSetupSuccessful = ", cameraSetupSuccessful);
   // PTHL("AI.invoke() = ", AI.invoke());
@@ -815,6 +893,20 @@ void read_GroveVision() {
 #ifdef I2C_DEBUG
   i2cLogInvoke(invokeResult);
 #endif
+
+  // If invoke keeps failing, the camera bus is likely stuck (brownout glitch, etc.) - recover it.
+  // A legitimate "no gesture seen" still returns success (0) with empty boxes, so this only counts
+  // real communication failures.
+  static uint8_t invokeFailStreak = 0;
+  if (invokeResult) {
+    if (++invokeFailStreak >= 3) {
+      invokeFailStreak = 0;
+      groveVisionRecover();
+    }
+    return;
+  }
+  invokeFailStreak = 0;
+
   if (!invokeResult) {
     if (AI.boxes().size() >= 1) {
       updateCoordinateLock = true;
