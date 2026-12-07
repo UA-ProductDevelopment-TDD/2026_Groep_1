@@ -78,6 +78,16 @@ void i2cDetect(TwoWire &wirePort) {
                              "Mu3 Camera",
 #endif
                              "AI Vision",        "MPU6050",     "ICM42670"};
+  // A slow-booting device can clock-stretch (hold SCL low) while it starts up. The Grove Vision AI
+  // loads a whole model on power-up and does exactly this; since it is powered from the BiBoard it
+  // boots together with us, so a plain reset scans before it is ready and 0x62 is missed. Wait
+  // (up to 8 s) for SCL to be released before scanning. Exits immediately when the bus is already
+  // idle, so there is no penalty when no (slow) device is attached. Main Wire bus only.
+  if (&wirePort != &Wire1) {
+    unsigned long sclWaitStart = millis();
+    while (digitalRead(SCL) == LOW && millis() - sclWaitStart < 8000)
+      delay(50);
+  }
   Serial.println("Scanning I2C network...");
   nDevices = 0;
   for (address = 1; address < 127; address++) {

@@ -52,6 +52,13 @@ extern bool eepromLockI2c;
 // socket / Wire), which already has pull-ups and is where the camera works out of the box.
 // #define USE_WIRE1
 
+// Force-enable the Grove Vision AI even when the boot I2C scan fails to enumerate it. The camera
+// clock-stretches during enumeration (holds SCL low) and is often missed by the simple scan probe,
+// yet the dedicated groveVisionSetup() below (bus recovery + manual init + retries) can still bring
+// it up. Enable this when you KNOW the camera is wired to the main I2C (G2) socket. USE_WIRE1
+// already forces it on its own bus; this does the same on the main Wire bus.
+#define FORCE_GROVE_VISION
+
 #ifdef USE_WIRE1
 #define CAMERA_WIRE Wire1
 #else
@@ -166,9 +173,10 @@ void read_GroveVision();
 
 int8_t *initPars;
 bool cameraSetup() {
-#if defined GROVE_VISION_AI_V2 && defined USE_WIRE1
-  GroveVisionQ = true;  // The camera is on its own bus (Wire1); the boot I2C scan runs on the main
-                        // Wire bus, so it can't detect the camera there.
+#if defined GROVE_VISION_AI_V2 && (defined USE_WIRE1 || defined FORCE_GROVE_VISION)
+  GroveVisionQ = true;  // USE_WIRE1: camera is on its own bus, invisible to the main-bus boot scan.
+                        // FORCE_GROVE_VISION: camera clock-stretches and is missed by the boot scan,
+                        // so we skip scan-detection and let groveVisionSetup() bring it up directly.
 #endif
   if (!MuQ && !GroveVisionQ && !Sentry2Q) {
     return false;
