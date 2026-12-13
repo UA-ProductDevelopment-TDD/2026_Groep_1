@@ -877,6 +877,61 @@ void reactToGesture(int gesture, int score) {
   tQueue->addTask('k', "balance", 400);    // daarna terug recht staan
 }
 
+// ===== Eikel-afstand reactie (single-class model) =====
+// Box komt uit een 240x240 beeld -> w en h liggen tussen 0 en 240.
+// Grootte-maat = box-DIAGONAAL: minder gevoelig voor hoe de eikel getuimeld ligt.
+long lastAcornTime    = 0;
+int  acornZoneCand    = -1;
+int  acornStableCount = 0;
+int  acornSizeAvg     = 0;      // lopend gemiddelde van de grootte
+#define ACORN_DEBUG 1           // 1 = print grootte+zone (voor kalibratie), 0 = uit
+
+// --- Kalibratie: pas deze twee drempels aan na het meten (XCP, hou de eikel op bekende afstanden) ---
+// Grootte is GROTER naarmate de eikel DICHTERbij is.
+#define SIZE_NEAR 150   // >= dit  -> dichtbij
+#define SIZE_FAR   70   // <  dit  -> veraf ; ertussen -> midden
+
+int acornZoneFromSize(int sz) {
+  if (sz >= SIZE_NEAR) return 0;   // dichtbij
+  if (sz <  SIZE_FAR)  return 2;   // veraf
+  return 1;                        // midden
+}
+
+void reactToAcorn(int w, int h, int score) {
+  // 1) Negeer onzekere detecties (de camera filtert zelf al op confidence)
+  if (score < 70) { acornStableCount = 0; return; }
+
+  // 2) Grootte = box-diagonaal, afgevlakt over ~4 frames
+  int sz = (int)sqrt((float)(w * w + h * h));
+  acornSizeAvg = (acornSizeAvg == 0) ? sz : (acornSizeAvg * 3 + sz) / 4;
+
+#if ACORN_DEBUG
+  Serial.print("acorn size="); Serial.print(acornSizeAvg);
+  Serial.print(" (w="); Serial.print(w); Serial.print(" h="); Serial.print(h);
+  Serial.print(") zone="); Serial.println(acornZoneFromSize(acornSizeAvg));
+#endif
+
+  // 3) Rustpauze: na een kunstje 4 s lang niets nieuws
+  if (millis() - lastAcornTime < 4000) return;
+
+  // 4) Stabiliteit: dezelfde zone moet 4 frames na elkaar gezien worden
+  int zone = acornZoneFromSize(acornSizeAvg);
+  if (zone == acornZoneCand) acornStableCount++;
+  else { acornZoneCand = zone; acornStableCount = 1; }
+  if (acornStableCount < 4) return;
+
+  // --- bevestigde zone: doe een kunstje (pas de mapping gerust aan) ---
+  lastAcornTime    = millis();
+  acornStableCount = 0;
+  switch (zone) {
+    case 0: tQueue->addTask('k', "sit", 1200); break;  // DICHTBIJ -> zitten
+    case 1: tQueue->addTask('k', "hi",  1500); break;  // MIDDEN   -> pootje
+    case 2: tQueue->addTask('k', "str", 1200); break;  // VERAF    -> strekken
+    default: return;
+  }
+  tQueue->addTask('k', "balance", 400);
+}
+
 // Run-time recovery: if the camera stops answering (e.g. a power glitch wedged the I2C bus),
 // free the bus and re-initialise the module instead of going silent for the rest of the session.
 void groveVisionRecover() {
@@ -917,15 +972,22 @@ void read_GroveVision() {
 
   if (!invokeResult) {
     if (AI.boxes().size() >= 1) {
+      // Kies de box met de HOOGSTE score (het model kan nog enkele overlappende boxen geven).
+      int best = 0;
+      for (int i = 1; i < AI.boxes().size(); i++)
+        if (AI.boxes()[i].score > AI.boxes()[best].score)
+          best = i;
+
       updateCoordinateLock = true;
-      xCoord = AI.boxes()[0].x;  // read x value
-      yCoord = AI.boxes()[0].y;  // read y value
-      width = AI.boxes()[0].w;  // read width value
-      height = AI.boxes()[0].h;  // read height value
+      xCoord = AI.boxes()[best].x;  // read x value
+      yCoord = AI.boxes()[best].y;  // read y value
+      width = AI.boxes()[best].w;  // read width value
+      height = AI.boxes()[best].h;  // read height value
       updateCoordinateLock = false;
       detectedObjectQ = true;
 
-      reactToGesture(AI.boxes()[0].target, AI.boxes()[0].score);  // <-- NIEUW: reageer op het gebaar
+      reactToAcorn(AI.boxes()[best].w, AI.boxes()[best].h, AI.boxes()[best].score);  // afstand -> zone -> kunstje
+      // reactToGesture(AI.boxes()[best].target, AI.boxes()[best].score);  // (oude steen-papier-schaar reactie)
 
       if (cameraPrintQ)
       {
