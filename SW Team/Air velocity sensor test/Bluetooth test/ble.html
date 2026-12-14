@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Bittle-Adem — BLE test</title>
+<!--
+  Web Bluetooth-ontvangpagina voor de XIAO ESP32-C6 (sketch Bluetooth_test_v1).
+  Toont de luchtsnelheid live op je PC via de ingebouwde Bluetooth.
+
+  Gebruik:
+    1. Upload de BLE-sketch op de XIAO en zet ze aan (powerbank + antenne).
+    2. Serveer deze map lokaal (Web Bluetooth werkt enkel via https of localhost):
+         python -m http.server 8000
+    3. Open in CHROME of EDGE:  http://localhost:8000/ble.html
+       (dubbelklikken op het bestand werkt NIET - dan blokkeert de browser Bluetooth)
+    4. Klik "Verbind", kies "Bittle-Adem", en blaas -> het getal loopt live mee.
+-->
+<style>
+  body   { font-family: system-ui, sans-serif; text-align: center; padding: 40px; color: #222; }
+  h2     { font-weight: 600; }
+  button { font-size: 18px; padding: 12px 22px; border-radius: 10px; border: 0;
+           background: #2e7d32; color: #fff; cursor: pointer; }
+  button:hover { background: #276a2b; }
+  #val    { font-size: 76px; font-weight: 700; margin: 30px 0 10px; }
+  #status { color: #888; font-size: 15px; }
+</style>
+</head>
+<body>
+  <h2>Bittle-Adem — luchtsnelheid via Bluetooth</h2>
+  <button id="btn">Verbind met Bittle-Adem</button>
+  <div id="val">--</div>
+  <div id="status">Niet verbonden</div>
+
+  <script>
+    // Zelfde UUID's als in de XIAO-sketch (Nordic UART Service)
+    const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';  // device -> pc (notify)
+
+    const val    = document.getElementById('val');
+    const status = document.getElementById('status');
+
+    document.getElementById('btn').onclick = async () => {
+      if (!navigator.bluetooth) {
+        status.textContent = 'Deze browser heeft geen Web Bluetooth (gebruik Chrome of Edge).';
+        return;
+      }
+      try {
+        status.textContent = 'Zoeken...';
+        const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+        dev.addEventListener('gattserverdisconnected', () => {
+          status.textContent = 'Verbinding verbroken';
+        });
+        const gatt = await dev.gatt.connect();
+        const svc  = await gatt.getPrimaryService(SVC);
+        const tx   = await svc.getCharacteristic(TX);
+        await tx.startNotifications();
+        tx.addEventListener('characteristicvaluechanged', e => {
+          val.textContent = new TextDecoder().decode(e.target.value) + ' m/s';
+        });
+        status.textContent = 'Verbonden ✓';
+      } catch (err) {
+        status.textContent = 'Fout: ' + err;
+      }
+    };
+  </script>
+</body>
+</html>
