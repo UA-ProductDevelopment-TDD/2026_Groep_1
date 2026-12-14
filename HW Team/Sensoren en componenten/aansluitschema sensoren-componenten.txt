@@ -1,0 +1,20 @@
+                 ┌─────────────────────────────────────────────┐
+ 18650 (+) ────► C1                                              │
+ Ansmann 3400    │  latching knop                                │
+                 NO1 ────┬──────────────► JST + ─┐               │
+                         │                       │               │
+                 LED + ──┘ (met weerstand*)      │   QWIIC POCKET│
+                 LED − ───────────┐              │   ESP32-C6    │
+                                  │              │               │
+ 18650 (−) ───────────────────────┴──────► JST − ┘               │
+                                                                 │
+                                    Qwiic-poort (4 pins)         │
+                                    ┌── zwart  GND ──────────────┤
+                                    ├── rood   3V3 ──────────────┤
+                                    ├── blauw  SDA ──────────────┤
+                                    └── geel   SCL ──────────────┘
+                                        │      │      │     │
+                                        ▼      ▼      ▼     ▼
+                                    Gravity PAV3015 (4-pins)
+                                       GND    VCC    SDA   SCL
+                                      zwart   rood  blauw  groen
