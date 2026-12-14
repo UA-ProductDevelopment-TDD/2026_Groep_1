@@ -201,7 +201,7 @@ function morph(host, html, duration, ease) {
         map.set(p, c); walk(c, p);
       }
     };
-    walk(host.firstElementChild || host, '');
+    walk(host.querySelector(':scope > g[data-n^="Property 1="]') || host, '');
     return map;
   };
   const read = g => {
