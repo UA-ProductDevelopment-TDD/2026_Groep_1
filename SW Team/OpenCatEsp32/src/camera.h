@@ -888,42 +888,56 @@ int  acornSizeAvg     = 0;      // lopend gemiddelde van de grootte
 
 // --- Kalibratie: pas deze twee drempels aan na het meten (XCP, hou de eikel op bekende afstanden) ---
 // Grootte is GROTER naarmate de eikel DICHTERbij is.
-#define SIZE_NEAR 150   // >= dit  -> dichtbij
-#define SIZE_FAR   70   // <  dit  -> veraf ; ertussen -> midden
+#define SIZE_NEAR 63   // >= dit  -> dichtbij  (gemeten diag: dichtbij ~77, midden-doel ~50-58)
+#define SIZE_FAR   47   // <  dit  -> veraf ; ertussen -> midden  (gemeten diag: veraf ~37)
+#define SIZE_HYST  3    // dode band rond de drempels -> voorkomt flikkeren tussen zones
 
+int acornZoneHeld = 1;  // zone waarin we ons nu bevinden (referentie voor de hysterese)
+
+// Hysterese: wissel pas van zone als de grootte DUIDELIJK voorbij de drempel is.
 int acornZoneFromSize(int sz) {
-  if (sz >= SIZE_NEAR) return 0;   // dichtbij
-  if (sz <  SIZE_FAR)  return 2;   // veraf
-  return 1;                        // midden
+  switch (acornZoneHeld) {
+    case 0:  // nu dichtbij: blijf dichtbij tot ruim onder SIZE_NEAR
+      if (sz >= SIZE_NEAR - SIZE_HYST) return 0;
+      return (sz < SIZE_FAR - SIZE_HYST) ? 2 : 1;
+    case 2:  // nu veraf: blijf veraf tot ruim boven SIZE_FAR
+      if (sz <  SIZE_FAR + SIZE_HYST) return 2;
+      return (sz >= SIZE_NEAR + SIZE_HYST) ? 0 : 1;
+    default: // nu midden: pas wisselen als je een buitengrens duidelijk overschrijdt
+      if (sz >= SIZE_NEAR + SIZE_HYST) return 0;
+      if (sz <  SIZE_FAR  - SIZE_HYST) return 2;
+      return 1;
+  }
 }
 
 void reactToAcorn(int w, int h, int score) {
   // 1) Negeer onzekere detecties (de camera filtert zelf al op confidence)
-  if (score < 70) { acornStableCount = 0; return; }
+  if (score < 69) { acornStableCount = 0; return; }
 
   // 2) Grootte = box-diagonaal, afgevlakt over ~4 frames
   int sz = (int)sqrt((float)(w * w + h * h));
   acornSizeAvg = (acornSizeAvg == 0) ? sz : (acornSizeAvg * 3 + sz) / 4;
 
-#if ACORN_DEBUG
-  Serial.print("acorn size="); Serial.print(acornSizeAvg);
-  Serial.print(" (w="); Serial.print(w); Serial.print(" h="); Serial.print(h);
-  Serial.print(") zone="); Serial.println(acornZoneFromSize(acornSizeAvg));
-#endif
-
-  // 3) Rustpauze: na een kunstje 4 s lang niets nieuws
-  if (millis() - lastAcornTime < 4000) return;
-
-  // 4) Stabiliteit: dezelfde zone moet 4 frames na elkaar gezien worden
+  // 3) Zone bepalen (met hysterese) en eisen dat ze 4 frames stabiel blijft
   int zone = acornZoneFromSize(acornSizeAvg);
   if (zone == acornZoneCand) acornStableCount++;
   else { acornZoneCand = zone; acornStableCount = 1; }
+  if (acornStableCount >= 4) acornZoneHeld = zone;   // bevestigd -> referentie voor de hysterese
+
+#if ACORN_DEBUG
+  Serial.print("acorn size="); Serial.print(acornSizeAvg);
+  Serial.print(" (w="); Serial.print(w); Serial.print(" h="); Serial.print(h);
+  Serial.print(") zone="); Serial.println(zone);
+#endif
+
+  // 4) Rustpauze na een kunstje + pas acteren als de zone echt stabiel is
+  if (millis() - lastAcornTime < 4000) return;
   if (acornStableCount < 4) return;
 
   // --- bevestigde zone: doe een kunstje (pas de mapping gerust aan) ---
   lastAcornTime    = millis();
   acornStableCount = 0;
-  switch (zone) {
+  switch (acornZoneHeld) {
     case 0: tQueue->addTask('k', "sit", 1200); break;  // DICHTBIJ -> zitten
     case 1: tQueue->addTask('k', "hi",  1500); break;  // MIDDEN   -> pootje
     case 2: tQueue->addTask('k', "str", 1200); break;  // VERAF    -> strekken
@@ -972,10 +986,10 @@ void read_GroveVision() {
 
   if (!invokeResult) {
     if (AI.boxes().size() >= 1) {
-      // Kies de box met de HOOGSTE score (het model kan nog enkele overlappende boxen geven).
+      // Kies de GROOTSTE box (w*h): die hoort bij de volledige eikel en geeft de stabielste maat.
       int best = 0;
       for (int i = 1; i < AI.boxes().size(); i++)
-        if (AI.boxes()[i].score > AI.boxes()[best].score)
+        if (AI.boxes()[i].w * AI.boxes()[i].h > AI.boxes()[best].w * AI.boxes()[best].h)
           best = i;
 
       updateCoordinateLock = true;
