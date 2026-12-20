@@ -884,7 +884,7 @@ long lastAcornTime    = 0;
 int  acornZoneCand    = -1;
 int  acornStableCount = 0;
 int  acornSizeAvg     = 0;      // lopend gemiddelde van de grootte
-#define ACORN_DEBUG 1           // 1 = print grootte+zone (voor kalibratie), 0 = uit
+#define ACORN_DEBUG 0           // 1 = print grootte+zone (voor kalibratie), 0 = uit
 
 // --- Kalibratie: pas deze twee drempels aan na het meten (XCP, hou de eikel op bekende afstanden) ---
 // Grootte is GROTER naarmate de eikel DICHTERbij is.
