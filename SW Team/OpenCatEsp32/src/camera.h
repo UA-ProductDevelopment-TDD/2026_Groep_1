@@ -416,6 +416,7 @@ void taskReadCamera(void *par) {
   vTaskDelete(NULL);
 }
 
+int acornZoneBlePending = -1;  // noot-zone die nog over BLE moet; gezet in camera-task, verstuurd in de hoofdlus
 void read_camera() {
   if (!cameraTaskActiveQ) {
     // Serial.print("Free heap: ");
@@ -437,6 +438,14 @@ void read_camera() {
     cameraTaskActiveQ = 1;
     PTLF("Camera task activated.");
   }
+
+  // Noot-afstand die het camera-task onthield, hier (veilige hoofdlus-context) over BLE sturen.
+#ifdef BT_BLE
+  if (acornZoneBlePending >= 0) {
+    bleWrite(String("A") + acornZoneBlePending + "\n");  // A0=dichtbij, A1=midden, A2=veraf
+    acornZoneBlePending = -1;
+  }
+#endif
 
   if (detectedObjectQ) {
     cameraBehavior(xCoord, yCoord, width);
@@ -929,6 +938,15 @@ void reactToAcorn(int w, int h, int score) {
   Serial.print(" (w="); Serial.print(w); Serial.print(" h="); Serial.print(h);
   Serial.print(") zone="); Serial.println(zone);
 #endif
+
+  // Noot-zone bij verandering ONTHOUDEN; het effectieve BLE-versturen gebeurt in de hoofdlus
+  // (read_camera). reactToAcorn draait in het camera-task, en bleWrite van daaruit crasht de
+  // BLE-stack (niet thread-safe) -> hond herstart.
+  static int acornZoneSent = -1;
+  if (acornStableCount >= 4 && acornZoneHeld != acornZoneSent) {
+    acornZoneSent = acornZoneHeld;
+    acornZoneBlePending = acornZoneHeld;  // A0=dichtbij, A1=midden, A2=veraf
+  }
 
   // 4) Rustpauze na een kunstje + pas acteren als de zone echt stabiel is
   if (millis() - lastAcornTime < 4000) return;
