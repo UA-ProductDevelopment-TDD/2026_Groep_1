@@ -392,6 +392,15 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
 #endif
 
     switch (token) {
+      case 'v':  // BLAASSPEL: laat de hond N stapjes vooruit lopen, bv. "v5".
+        {        // N (1-10) komt van het blaastoestel via de app over BLE (of serieel testen met "v5").
+          int steps = atoi(newCmd);
+          if (steps < 1) steps = 1;
+          if (steps > 10) steps = 10;
+          tQueue->addTask('k', "wkF", steps * 400);  // vooruit lopen: steps x 400 ms (pas 400 aan om de staplengte te tunen)
+          tQueue->addTask('k', "balance", 500);      // daarna netjes rechtstaan
+          break;
+        }
       case T_HELP_INFO:
         {
           PTLF("* Please refer to docs.petoi.com.\nEnter any character to continue.");
