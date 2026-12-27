@@ -1,0 +1,55 @@
+Model: Onderdeel_geleidingsbuis_flow_v1.SLDPRT
+Project name: Project(2)
+Config name: Default
+Project path: C:\Users\simon\Documents\GitHub\2026_Groep_1\HW Team\Blaasinstrument\Flow simulation\2\2.xmlconfig
+Status: Finished
+
+Number of cells:
+    Total cells: 68584
+    Fluid cells: 68584
+    Solid cells: 2394
+    Fluid cells containing solids: 3069
+
+
+Geometry preparation finished: 13:14:10
+Geometry preparation time: 00:00:02
+Solver CPU time: 00:00:55
+Iterations: 112
+Travels: 1.36809
+Physical time: 0.000000e+00 s
+Current time step: 0.000000e+00 s
+Last iteration finished: 13:15:00
+CPU time per last iteration: 00:00:00
+CPU time left: 00:00:02
+Iterations per 1 travel: 82
+
+Goals
+    Name                  | Unit (SI)          | Value           | Progress  | Critetia        | Delta           | Use in convergence
+    SG Average Velocity 1 | speed and velocity |            2.21 |     100.0 |            0.25 |            0.24 | On
+    SG Volume Flow Rate 2 | volumetric flow    |            0.00 |     100.0 |            0.00 |            0.00 | On
+    SG Volume Flow Rate 3 | volumetric flow    |            0.00 |     100.0 |            0.00 |            0.00 | On
+
+Project details
+    Default fluids: Air
+    Analysis type: External
+    Heat conduction in solids: Off
+    Radiation: Off
+    Time dependent: Off
+    Gravitational effects: Off
+    Flow type: Laminar and turbulent
+    Cavitation: Off
+    Hign Mach number flow: On
+    Free surface: Off
+    Structural: Off
+    Electromagnetism: Off
+
+System info
+    Product: Flow Simulation 2025  x64 / 6784 / SOLVER ver. efd_dev.5608_04.02.2022+HMN_Inlet_Rework_V1+HMN_Inlet_Rework_V2
+    CAD version: SOLIDWORKS 2025 SP3.0
+    Computer name: MSI
+    User name: simon
+    Operating system: Windows 11 (or higher) (Version 10.0.26300)
+    Processors: Intel(R) Core(TM) Ultra 9 285H
+    Number of cores: 16
+    Memory: 14178 MB / 32245 MB
+
