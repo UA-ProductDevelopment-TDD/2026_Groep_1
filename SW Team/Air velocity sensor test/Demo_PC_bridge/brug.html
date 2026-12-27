@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blaasspel — brug blazer ↔ hond</title>
+<!--
+  DEELBARE BRUG via Web Bluetooth (geen installatie nodig).
+
+  Dit bestand doet hetzelfde als blazer_hond_bridge.py, maar dan in de browser:
+    1. Verbind met de BLAZER  (XIAO, naam "Bittle-Adem")  -> luistert naar blaasberichtjes
+    2. Verbind met de HOND    (Bittle, OpenCat-firmware met het v-commando)
+    3. Blazer stuurt "S5" (= 5 stappen) -> deze pagina stuurt "v5" naar de hond -> hond loopt
+    4. Hond stuurt "A0/A1/A2" (noot dichtbij/midden/veraf) -> tonen we
+
+  WERKT ENKEL IN CHROME OF EDGE (op pc of Android). Safari/Firefox/iPhone: geen Web Bluetooth.
+
+  Zo openen (2 manieren):
+    A) Deelbaar voor iedereen: zet dit bestand op GitHub Pages en open de https-link.
+    B) Op je eigen pc: serveer de map lokaal (dubbelklikken werkt NIET):
+         python -m http.server 8000
+       en open daarna  http://localhost:8000/brug.html
+
+  Zorg dat de XIAO (Testcode_v3) en de hond (firmware met v-commando) aan staan.
+-->
+<style>
+  :root { --groen:#2e7d32; --groen2:#276a2b; --grijs:#888; --rand:#e2e2e2; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; color:#222; margin:0;
+         padding:28px 18px 48px; max-width:720px; margin-inline:auto; }
+  h1 { font-size:22px; font-weight:700; margin:0 0 4px; }
+  p.sub { color:var(--grijs); margin:0 0 24px; font-size:14px; }
+  .kaarten { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:560px){ .kaarten{ grid-template-columns:1fr; } }
+  .kaart { border:1px solid var(--rand); border-radius:14px; padding:18px; }
+  .kaart h2 { font-size:15px; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#c33; flex:0 0 auto; }
+  .dot.on { background:#2e7d32; }
+  button { font-size:16px; padding:11px 18px; border-radius:10px; border:0; width:100%;
+           background:var(--groen); color:#fff; cursor:pointer; }
+  button:hover { background:var(--groen2); }
+  button:disabled { background:#bbb; cursor:default; }
+  .groot { font-size:48px; font-weight:700; margin:12px 0 2px; line-height:1; }
+  .label { color:var(--grijs); font-size:13px; }
+  .status { color:var(--grijs); font-size:13px; margin-top:10px; min-height:18px; }
+  #log { margin-top:24px; border:1px solid var(--rand); border-radius:14px; padding:14px 16px;
+         font-family:ui-monospace, Consolas, monospace; font-size:13px; height:200px;
+         overflow:auto; background:#fafafa; white-space:pre-wrap; }
+  .waarsch { background:#fff4e5; border:1px solid #ffd9a0; color:#8a5a00; padding:12px 14px;
+             border-radius:10px; font-size:14px; margin-bottom:20px; display:none; }
+</style>
+</head>
+<body>
+  <h1>Blaasspel — brug</h1>
+  <p class="sub">Verbindt de blazer met de hond via Bluetooth. Werkt in Chrome of Edge, zonder installatie.</p>
+
+  <div id="geenble" class="waarsch">
+    Deze browser heeft geen Web Bluetooth. Gebruik <b>Chrome</b> of <b>Edge</b> (pc of Android).
+    Open de pagina via <b>https</b> of <b>localhost</b> — een dubbelgeklikt bestand (file://) blokkeert Bluetooth.
+  </div>
+
+  <div class="kaarten">
+    <div class="kaart">
+      <h2><span id="dotBlazer" class="dot"></span> Blazer (XIAO)</h2>
+      <div class="groot" id="ms">--</div>
+      <div class="label">luchtsnelheid (m/s)</div>
+      <div class="status" id="statusBlazer">Niet verbonden</div>
+      <button id="btnBlazer" style="margin-top:12px">Verbind blazer</button>
+    </div>
+
+    <div class="kaart">
+      <h2><span id="dotHond" class="dot"></span> Hond (Bittle)</h2>
+      <div class="groot" id="noot">--</div>
+      <div class="label">noot-afstand</div>
+      <div class="status" id="statusHond">Niet verbonden</div>
+      <button id="btnHond" style="margin-top:12px">Verbind hond</button>
+    </div>
+  </div>
+
+  <div id="log"></div>
+
+  <script>
+    // Nordic UART Service — identiek bij blazer en hond
+    const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // pc -> toestel  (naar de hond schrijven)
+    const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // toestel -> pc  (notify)
+
+    const ACORN = { 0:'dichtbij', 1:'midden', 2:'veraf' };
+
+    const $ = id => document.getElementById(id);
+    const logbox = $('log');
+    function log(txt){
+      const t = new Date().toLocaleTimeString('nl-BE');
+      logbox.textContent += `[${t}] ${txt}\n`;
+      logbox.scrollTop = logbox.scrollHeight;
+    }
+
+    let hondRX = null;   // characteristic om "v5\n" naar de hond te schrijven
+
+    if (!navigator.bluetooth) {
+      $('geenble').style.display = 'block';
+      $('btnBlazer').disabled = true;
+      $('btnHond').disabled = true;
+    }
+
+    // Gemeenschappelijk: toestel kiezen + TX-notify opzetten.
+    // We tonen ALLE toestellen (acceptAllDevices) zodat de hond — die de NUS-service
+    // niet adverteert — ook in de lijst staat. De gebruiker kiest het juiste toestel.
+    async function verbind(naamHint, onMessage, dot, statusEl, knop){
+      try {
+        statusEl.textContent = 'Zoeken…';
+        const dev = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SVC]
+        });
+        statusEl.textContent = `Verbinden met ${dev.name || 'toestel'}…`;
+        const gatt = await dev.gatt.connect();
+        const svc  = await gatt.getPrimaryService(SVC);
+        const tx   = await svc.getCharacteristic(TX);
+        await tx.startNotifications();
+        tx.addEventListener('characteristicvaluechanged', e => {
+          const tekst = new TextDecoder().decode(e.target.value).trim();
+          if (tekst) onMessage(tekst);
+        });
+
+        dev.addEventListener('gattserverdisconnected', () => {
+          dot.classList.remove('on');
+          statusEl.textContent = 'Verbinding verbroken';
+          knop.disabled = false;
+          log(`✗ ${dev.name || naamHint} losgekoppeld`);
+          if (naamHint === 'hond') hondRX = null;
+        });
+
+        dot.classList.add('on');
+        statusEl.textContent = `Verbonden met ${dev.name || 'toestel'} ✓`;
+        knop.disabled = true;
+        log(`✓ verbonden: ${dev.name || naamHint}`);
+        return svc;
+      } catch (err) {
+        statusEl.textContent = 'Niet verbonden';
+        if (err && err.name !== 'NotFoundError') log('Fout: ' + err);  // NotFoundError = gebruiker annuleerde
+        return null;
+      }
+    }
+
+    // --- Blazer: "M<m/s>" live tonen, "S<stappen>" doorsturen naar de hond ---
+    $('btnBlazer').onclick = () => verbind('blazer', tekst => {
+      const soort = tekst[0], waarde = tekst.slice(1);
+      if (soort === 'M') {
+        $('ms').textContent = waarde;
+      } else if (soort === 'S') {
+        const stappen = parseInt(waarde, 10);
+        if (Number.isNaN(stappen)) return;
+        log(`Blazer: ${stappen} stappen`);
+        stuurNaarHond(stappen);
+      }
+    }, $('dotBlazer'), $('statusBlazer'), $('btnBlazer'));
+
+    // --- Hond: RX-characteristic onthouden om naar te schrijven + "A<n>" noot-afstand tonen ---
+    $('btnHond').onclick = async () => {
+      const svc = await verbind('hond', tekst => {
+        if (tekst[0] === 'A' && /\d/.test(tekst[1] || '')) {
+          const zone = parseInt(tekst[1], 10);
+          $('noot').textContent = ACORN[zone] ?? '?';
+          log(`Noot: ${ACORN[zone] ?? '?'} (zone ${zone})`);
+        }
+      }, $('dotHond'), $('statusHond'), $('btnHond'));
+      if (svc) {
+        try { hondRX = await svc.getCharacteristic(RX); }
+        catch (e) { log('Kon niet naar de hond schrijven: ' + e); }
+      }
+    };
+
+    async function stuurNaarHond(stappen){
+      if (!hondRX) { log('   (hond niet verbonden — verbind eerst de hond)'); return; }
+      try {
+        const data = new TextEncoder().encode(`v${stappen}\n`);
+        await hondRX.writeValueWithoutResponse(data);
+        log(`   → hond: v${stappen}  (hond loopt ${stappen} stapjes)`);
+      } catch (e) {
+        log('   schrijven naar hond mislukt: ' + e);
+      }
+    }
+  </script>
+</body>
+</html>
