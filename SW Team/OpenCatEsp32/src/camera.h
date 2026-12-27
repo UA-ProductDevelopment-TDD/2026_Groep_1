@@ -417,6 +417,7 @@ void taskReadCamera(void *par) {
 }
 
 int acornZoneBlePending = -1;  // noot-zone die nog over BLE moet; gezet in camera-task, verstuurd in de hoofdlus
+int acornZoneSent = -1;        // laatst over BLE verstuurde noot-zone; -1 = forceer (her)verzending
 void read_camera() {
   if (!cameraTaskActiveQ) {
     // Serial.print("Free heap: ");
@@ -441,6 +442,12 @@ void read_camera() {
 
   // Noot-afstand die het camera-task onthield, hier (veilige hoofdlus-context) over BLE sturen.
 #ifdef BT_BLE
+  // Bij een NIEUWE BLE-verbinding de huidige noot-zone opnieuw laten sturen, zodat een net
+  // verbonden pc/app meteen de afstand ziet (niet pas bij de volgende zonewissel).
+  static bool acornPrevConnected = false;
+  if (deviceConnected && !acornPrevConnected) acornZoneSent = -1;
+  acornPrevConnected = deviceConnected;
+
   if (acornZoneBlePending >= 0) {
     bleWrite(String("A") + acornZoneBlePending + "\n");  // A0=dichtbij, A1=midden, A2=veraf
     acornZoneBlePending = -1;
@@ -941,8 +948,8 @@ void reactToAcorn(int w, int h, int score) {
 
   // Noot-zone bij verandering ONTHOUDEN; het effectieve BLE-versturen gebeurt in de hoofdlus
   // (read_camera). reactToAcorn draait in het camera-task, en bleWrite van daaruit crasht de
-  // BLE-stack (niet thread-safe) -> hond herstart.
-  static int acornZoneSent = -1;
+  // BLE-stack (niet thread-safe) -> hond herstart. acornZoneSent is globaal zodat read_camera
+  // het bij een nieuwe verbinding op -1 kan zetten (dan wordt de huidige zone opnieuw gestuurd).
   if (acornStableCount >= 4 && acornZoneHeld != acornZoneSent) {
     acornZoneSent = acornZoneHeld;
     acornZoneBlePending = acornZoneHeld;  // A0=dichtbij, A1=midden, A2=veraf
